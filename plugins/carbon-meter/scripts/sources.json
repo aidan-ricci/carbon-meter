@@ -1,0 +1,121 @@
+{
+  "_note": "Every number here is copied from the publication named beside it. The plugin adds no factor of its own. If a figure is not in this file, the plugin does not convert it.",
+  "benchmark": {
+    "citation": "Jegham, N., Abdelatti, M., Koh, C. Y., Elmoubarki, L., Hendawi, A. (2025). How Hungry is AI? Benchmarking Energy, Water, and Carbon Footprint of LLM Inference. arXiv:2505.09598v6 (24 Nov 2025), Table 4.",
+    "url": "https://arxiv.org/abs/2505.09598v6",
+    "what_it_is": "Third-party estimate per query from public latency and throughput data plus assumed hardware (DGX H100/H200 on AWS) and AWS PUE 1.14, which is already included in these Wh figures. Not a measurement by Anthropic, and not of current Claude models.",
+    "prompt_classes": [
+      {
+        "name": "short",
+        "input_tokens": 100,
+        "output_tokens": 300
+      },
+      {
+        "name": "medium",
+        "input_tokens": 1000,
+        "output_tokens": 1000
+      },
+      {
+        "name": "long",
+        "input_tokens": 10000,
+        "output_tokens": 1500
+      }
+    ],
+    "models": {
+      "Claude-3.7 Sonnet": {
+        "short": 0.95,
+        "medium": 2.989,
+        "long": 5.671
+      },
+      "Claude-3.5 Sonnet": {
+        "short": 0.973,
+        "medium": 3.638,
+        "long": 7.772
+      },
+      "Claude-3.5 Haiku": {
+        "short": 0.975,
+        "medium": 4.464,
+        "long": 8.01
+      }
+    },
+    "units": "Wh per query, mean of the paper's simulation",
+    "reference_for_family": {
+      "haiku": "Claude-3.5 Haiku",
+      "default": "Claude-3.7 Sonnet"
+    },
+    "reference_rule": "A model whose id contains 'haiku' uses the benchmarked Haiku row; every other model uses Claude-3.7 Sonnet, the newest Claude model the paper benchmarks. No published benchmark covers Opus or any Claude 4 or 5 model."
+  },
+  "water": {
+    "citation": "Jegham et al. 2025, arXiv:2505.09598v6, Table 1 (AWS row) and Equation 4.",
+    "pue": 1.14,
+    "wue_onsite_l_per_kwh": 0.18,
+    "wue_offsite_l_per_kwh": 5.11,
+    "formula": "water_L = (E_kWh / PUE) x WUE_onsite + E_kWh x WUE_offsite"
+  },
+  "grid": {
+    "citation": "US EPA, eGRID2023 (data year 2023), Revision 2, released June 12, 2025. Summary Tables, Table 1: Subregion Output Emission Rates, total output emission rate, CO2e (lb/MWh).",
+    "url": "https://www.epa.gov/system/files/documents/2025-06/summary_tables_rev2.pdf",
+    "conversion": "g CO2e per kWh = lb/MWh x 453.59237 g/lb / 1000 kWh/MWh",
+    "lb_per_mwh_co2e": {
+      "US": 770.9,
+      "AKGD": 905.1,
+      "AKMS": 522.4,
+      "AZNM": 706.2,
+      "CAMX": 430.0,
+      "ERCT": 736.6,
+      "FRCC": 784.8,
+      "HIMS": 1133.3,
+      "HIOA": 1498.9,
+      "MROE": 1405.0,
+      "MROW": 926.6,
+      "NEWE": 543.2,
+      "NWPP": 635.3,
+      "NYCW": 865.7,
+      "NYLI": 1189.3,
+      "NYUP": 242.8,
+      "PRMS": 1548.5,
+      "RFCE": 599.2,
+      "RFCM": 976.0,
+      "RFCW": 916.1,
+      "RMPA": 1042.5,
+      "SPNO": 867.7,
+      "SPSO": 875.6,
+      "SRMV": 741.7,
+      "SRMW": 1248.6,
+      "SRSO": 846.0,
+      "SRTV": 903.3,
+      "SRVC": 596.3
+    },
+    "names": {
+      "US": "U.S. average",
+      "SRVC": "SERC Virginia/Carolina (includes Northern Virginia)",
+      "RFCE": "RFC East"
+    }
+  },
+  "baseline": {
+    "_note": "Average annual footprint of one person, used only to express the CO2e result as a share of one day. Day = annual value / 365.",
+    "default": "US_GHG",
+    "options": {
+      "US_GHG": {
+        "t_per_person_per_year": 17.5,
+        "gases": "CO2e, all greenhouse gases (CO2, methane, nitrous oxide), land use included, GWP100 (IPCC AR6)",
+        "year": 2024,
+        "label": "average U.S. person's greenhouse gas footprint (17.5 t CO2e/yr, 2024)",
+        "citation": "Our World in Data, United States CO2 and greenhouse gas emissions profile (Ritchie and Rosado), indicator 'Per capita greenhouse gas emissions including land use', from Jones et al. (2025), National contributions to climate change 2025.1.",
+        "url": "https://ourworldindata.org/co2/country/united-states",
+        "matches_plugin_basis": true,
+        "unit": "CO2e"
+      },
+      "US_CO2": {
+        "t_per_person_per_year": 14.5,
+        "gases": "CO2 only, fossil fuels and industry, territorial, excludes land use",
+        "year": 2025,
+        "label": "average U.S. person's fossil CO2 emissions (14.5 t CO2/yr, 2025; CO2 only, while the plugin reports CO2e)",
+        "citation": "Our World in Data, United States CO2 and greenhouse gas emissions profile, indicator 'CO2 emissions per capita', from Global Carbon Budget (2026).",
+        "url": "https://ourworldindata.org/co2/country/united-states",
+        "matches_plugin_basis": false,
+        "unit": "CO2"
+      }
+    }
+  }
+}
