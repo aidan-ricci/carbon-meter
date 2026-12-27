@@ -1,0 +1,33 @@
+{
+  "name": "carbon-meter",
+  "version": "0.3.0",
+  "description": "Measures token use per session and estimates energy, CO2e, water and share of an average person's day",
+  "author": { "name": "Aidan" },
+  "license": "MIT",
+  "userConfig": {
+    "grid_region": {
+      "type": "string",
+      "title": "Grid region",
+      "description": "eGRID2023 subregion code (e.g. US, CAMX, ERCT, NYCW). Unknown codes fall back to US.",
+      "default": "US"
+    },
+    "grid_g_per_kwh_custom": {
+      "type": "string",
+      "title": "Custom grid intensity (g CO2e/kWh)",
+      "description": "Overrides the grid region when set to a number above 0. Leave empty to use the region.",
+      "default": ""
+    },
+    "baseline": {
+      "type": "string",
+      "title": "Per-person baseline",
+      "description": "US_GHG (17.5 t CO2e/yr, matches the CO2e output) or US_CO2 (14.5 t CO2 only).",
+      "default": "US_GHG"
+    },
+    "show_each_turn": {
+      "type": "boolean",
+      "title": "Show a message after each turn",
+      "description": "Print a short footprint line when each response finishes.",
+      "default": false
+    }
+  }
+}

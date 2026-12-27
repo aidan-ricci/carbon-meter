@@ -1,0 +1,15 @@
+{
+  "name": "carbon-meter",
+  "owner": {
+    "name": "Aidan"
+  },
+  "description": "Carbon Meter: a Claude Code plugin that estimates the footprint of your sessions",
+  "plugins": [
+    {
+      "name": "carbon-meter",
+      "source": "./plugins/carbon-meter",
+      "description": "Measures token use per session and estimates energy, CO2e, water and share of an average person's day",
+      "version": "0.3.0"
+    }
+  ]
+}
