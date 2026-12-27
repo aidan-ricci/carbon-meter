@@ -9,6 +9,10 @@ person's footprint (see sources.json and METHODOLOGY.md).
   meter.py statusline <session_id>  one line for the status bar: this session and today
   meter.py history [days]  one line per day for the last N days (default 30; "all" for every day)
 
+Reports read every session log Claude Code keeps in ~/.claude/projects, as ccusage does, so they
+cover sessions from before the plugin was installed. Claude Code deletes those logs after
+cleanupPeriodDays (30 by default); the hook's own copy keeps a session after its log is gone.
+
 Stored per session: one row per API response with the model id, four token counts and,
 when the transcript reports it, the thinking-token part of the output.
 No prompt or response text is stored, and the script makes no network calls.
@@ -310,7 +314,7 @@ def record():
 
 # ---------- report ----------
 
-def load_sessions():
+def load_saved_sessions():
     out = []
     for p in glob.glob(os.path.join(SESS_DIR, "*.json")):
         try:
@@ -318,6 +322,52 @@ def load_sessions():
                 out.append(json.load(fh))
         except (OSError, ValueError):
             pass
+    return out
+
+
+def transcript_files():
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return glob.glob(os.path.join(root, "projects", "*", "*.jsonl"))
+
+
+def load_sessions():
+    """Every session log on disk, tallied (cached by size and mtime), plus saved sessions whose log is gone."""
+    cache_path = os.path.join(DATA, "transcripts.json")
+    try:
+        with open(cache_path) as fh:
+            cache = json.load(fh)
+    except (OSError, ValueError):
+        cache = {}
+    fresh, out, ids = {}, [], set()
+    for tp in transcript_files():
+        paths = session_paths(tp)
+        try:
+            sig = [[os.path.getsize(x), os.path.getmtime(x)] for x in paths]
+        except OSError:
+            continue
+        hit = cache.get(tp)
+        if hit and hit.get("sig") == sig:
+            entry = hit
+        else:
+            rows, first_ts, last_ts = tally_transcript(paths)
+            entry = {"sig": sig, "requests": rows, "first": first_ts, "last": last_ts}
+        fresh[tp] = entry
+        if not entry["requests"]:
+            continue
+        sid = os.path.splitext(os.path.basename(tp))[0]
+        ids.add(sid)
+        out.append({"session_id": sid, "project": os.path.basename(os.path.dirname(tp)),
+                    "requests": entry["requests"], "first": entry["first"], "last": entry["last"]})
+    if fresh != cache:
+        try:
+            os.makedirs(DATA, exist_ok=True)
+            tmp = cache_path + ".tmp"
+            with open(tmp, "w") as fh:
+                json.dump(fresh, fh)
+            os.replace(tmp, cache_path)
+        except OSError:
+            pass
+    out += [x for x in load_saved_sessions() if x.get("session_id") not in ids]
     return out
 
 
@@ -353,21 +403,14 @@ def short_report(label, n_sessions, r):
     return 0
 
 
-def find_transcript(sid):
-    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
-    found = glob.glob(os.path.join(root, "projects", "*", sid + ".jsonl"))
-    return max(found, key=os.path.getmtime) if found else None
-
-
 def statusline(sid):
     """One short line: this session (read live from its transcript) and today since local midnight."""
     src = load_sources()
-    tp = find_transcript(sid) if sid else None
-    rows = tally_transcript(session_paths(tp))[0] if tp else []
+    sessions = load_sessions()
+    rows = [r for x in sessions if x.get("session_id") == sid for r in x.get("requests", [])]
     midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-    today = [r for s in load_sessions() if "requests" in s and s.get("session_id") != sid
-             for r in s["requests"]] + rows
-    today = [r for r in today if len(r) > 6 and (parse_ts(r[6]) or midnight) >= midnight]
+    today = [r for x in sessions for r in x.get("requests", [])
+             if len(r) > 6 and (parse_ts(r[6]) or midnight) >= midnight]
     a, b = convert(rows, src), convert(today, src)
     print("CO2e %s this session · %s today" % (fmt_range_g(a["floor_g"], a["ceiling_g"]),
                                               fmt_range_g(b["floor_g"], b["ceiling_g"])))
@@ -377,7 +420,7 @@ def statusline(sid):
 def report(scope, full=False):
     sessions = load_sessions()
     if not sessions:
-        print("Carbon Meter has no sessions yet. It records one at the end of each response.")
+        print("Carbon Meter found no Claude Code session logs yet.")
         return 0
     now = datetime.now(timezone.utc)
     if scope == "session":
@@ -386,11 +429,13 @@ def report(scope, full=False):
         except OSError:
             sid = None
         chosen = [s for s in sessions if s.get("session_id") == sid]
+        if not chosen:
+            chosen = [max(sessions, key=lambda s: s.get("last") or "")]
         label = "Latest session"
     else:
         days = {"today": 1, "week": 7}.get(scope)
         if days is None:
-            chosen, label = sessions, "All recorded sessions"
+            chosen, label = sessions, "All sessions"
         else:
             cutoff = now - timedelta(days=days)
             chosen = [s for s in sessions if (parse_ts(s.get("last")) or now) >= cutoff]
@@ -457,7 +502,7 @@ def history(arg):
     """One line per local calendar day: responses, tokens, CO2e floor-ceiling, share of that day."""
     sessions = [s for s in load_sessions() if "requests" in s]
     if not sessions:
-        print("Carbon Meter has no sessions yet. It records one at the end of each response.")
+        print("Carbon Meter found no Claude Code session logs yet.")
         return 0
     days = None
     if arg != "all":
@@ -508,7 +553,7 @@ def history(arg):
                   "Average active day: %s to %s of one day of the %s." % (
                       fmt_pct(t["floor_pct_day"] / active), fmt_pct(t["ceiling_pct_day"] / active), t["baseline"]["label"])]
     lines += ["", "CO2e and share count only responses that fit the benchmark. Not conv. = responses larger than",
-              "the benchmark's largest prompt; cache reads are never converted. Sources: /carbon-meter:footprint."]
+              "the benchmark's largest prompt; cache reads are never converted. Sources: /carbon-meter:footprint full."]
     if undated:
         lines.append("%d response(s) had no timestamp and are left out." % undated)
     print("\n".join(lines))
