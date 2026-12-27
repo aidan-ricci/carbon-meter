@@ -1,5 +1,5 @@
 ---
-description: Show your Claude Code usage day by day, with benchmark-based CO2e and its share of an average person's day
+description: Show your Claude Code usage day by day, with benchmark coverage, the sourced CO2e range and the estimate
 argument-hint: "[days|all]"
 allowed-tools: Bash(python3:*)
 ---

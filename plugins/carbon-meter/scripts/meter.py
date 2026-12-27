@@ -24,6 +24,7 @@ report and the per-turn message, thinking tokens counted when present, SessionEn
 """
 import glob
 import json
+import math
 import os
 import sys
 from datetime import datetime, timedelta, timezone
@@ -143,17 +144,20 @@ def reference_model(model_id, src):
     return fam["haiku"] if "haiku" in (model_id or "").lower() else fam["default"]
 
 
-def bracket(fresh_in, out, ref, src):
+def bracket(fresh_in, full_in, out, ref, src):
     """Bracket one response between two of the benchmark's published prompt classes.
 
-    ceiling: smallest class at least as large in both input and output.
-    floor:   largest class no larger in both (0 Wh if the response is smaller than all).
-    Returns (floor_wh, ceiling_wh), or None when the response is larger than every class."""
+    ceiling: smallest class at least as large as the response's full context (cache reads counted as
+             processed input) and its output.
+    floor:   largest class no larger than its fresh input (cache reads free) and its output; 0 Wh if
+             the response is smaller than every class.
+    Returns (floor_wh, ceiling_wh), or None when the full context or the output is larger than every
+    class, so the benchmark gives no ceiling."""
     classes = src["benchmark"]["prompt_classes"]  # ordered small to large in both dims
     table = src["benchmark"]["models"][ref]
     ceiling = None
     for c in classes:
-        if c["input_tokens"] >= fresh_in and c["output_tokens"] >= out:
+        if c["input_tokens"] >= full_in and c["output_tokens"] >= out:
             ceiling = table[c["name"]]
             break
     if ceiling is None:
@@ -163,6 +167,40 @@ def bracket(fresh_in, out, ref, src):
         if c["input_tokens"] <= fresh_in and c["output_tokens"] <= out:
             floor = table[c["name"]]
     return floor, ceiling
+
+
+def per_token_fit(src):
+    """Wh per input token and per output token for each reference row: the least-squares line through
+    the origin and the benchmark's three published classes. An extrapolation, not a published figure."""
+    classes = src["benchmark"]["prompt_classes"]
+    fit = {}
+    for ref, table in src["benchmark"]["models"].items():
+        xs = [c["input_tokens"] for c in classes]
+        ys = [c["output_tokens"] for c in classes]
+        es = [table[c["name"]] for c in classes]
+        sxx = sum(x * x for x in xs)
+        syy = sum(y * y for y in ys)
+        sxy = sum(x * y for x, y in zip(xs, ys))
+        sxe = sum(x * e for x, e in zip(xs, es))
+        sye = sum(y * e for y, e in zip(ys, es))
+        det = sxx * syy - sxy * sxy
+        fit[ref] = ((sxe * syy - sye * sxy) / det, (sye * sxx - sxe * sxy) / det)
+    return fit
+
+
+def cache_read_factor():
+    """Energy of a cache-read token as a fraction of a fresh input token, for the estimate only."""
+    try:
+        f = float(option("CACHE_READ_FACTOR", "0.1"))
+    except ValueError:
+        return 0.1
+    if not math.isfinite(f):
+        return 0.1
+    return min(max(f, 0.0), 1.0)
+
+
+def show_estimate():
+    return option("SHOW_ESTIMATE", "true").strip().lower() not in ("0", "false", "no", "off")
 
 
 def grid_rate(src):
@@ -199,10 +237,12 @@ def convert(rows, src):
     g_per_kwh, grid_label = grid_rate(src)
     g_day, base = baseline(src)
     w = src["water"]
-    res = {"responses": len(rows), "covered": 0, "outside": 0,
-           "floor_wh": 0.0, "ceiling_wh": 0.0, "refs": {},
+    fit = per_token_fit(src)
+    f = cache_read_factor()
+    res = {"responses": len(rows), "covered": 0, "outside": 0, "covered_output": 0,
+           "floor_wh": 0.0, "ceiling_wh": 0.0, "est_wh": 0.0, "refs": {},
            "tokens": {k: 0 for k in KEYS}, "outside_tokens": {k: 0 for k in KEYS},
-           "thinking_tokens": 0,
+           "thinking_tokens": 0, "fit": fit, "cache_read_factor": f,
            "models": {}, "grid_g_per_kwh": g_per_kwh, "grid_label": grid_label,
            "baseline_g_day": g_day, "baseline": base}
     for row in rows:
@@ -213,17 +253,25 @@ def convert(rows, src):
         res["thinking_tokens"] += thinking
         res["models"][model] = res["models"].get(model, 0) + 1
         ref = reference_model(model, src)
-        b = bracket(inp + cw, out, ref, src)
+        a, b_out = fit[ref]
+        res["est_wh"] += a * (inp + cw + f * cr) + b_out * out
+        b = bracket(inp + cw, inp + cw + cr, out, ref, src)
         if b is None:
             res["outside"] += 1
             for k, v in zip(KEYS, (inp, cw, cr, out)):
                 res["outside_tokens"][k] += v
             continue
         res["covered"] += 1
+        res["covered_output"] += out
         res["refs"][ref] = res["refs"].get(ref, 0) + 1
         res["floor_wh"] += b[0]
         res["ceiling_wh"] += b[1]
-    for case in ("floor", "ceiling"):
+    total_out = res["tokens"]["output_tokens"]
+    if total_out:
+        res["coverage_pct"] = 100.0 * res["covered_output"] / total_out
+    else:
+        res["coverage_pct"] = 100.0 * res["covered"] / res["responses"] if res["responses"] else 100.0
+    for case in ("floor", "ceiling", "est"):
         kwh = res[case + "_wh"] / 1000.0
         res[case + "_g"] = kwh * g_per_kwh
         res[case + "_l"] = (kwh / w["pue"]) * w["wue_onsite_l_per_kwh"] + kwh * w["wue_offsite_l_per_kwh"]
@@ -269,6 +317,16 @@ def fmt_pct_range(lo, hi):
     return fmt_pct(lo).rstrip("%") + "-" + fmt_pct(hi)
 
 
+def fmt_cover(r):
+    """Share of output tokens inside the benchmark's range, never rounded to 0% or 100% when it is not."""
+    c = r["coverage_pct"]
+    if 0 < c < 1:
+        return "<1%"
+    if 99 < c < 100:
+        return ">99%"
+    return "%.0f%%" % c
+
+
 def fmt_range_g(lo, hi):
     return fmt_range(lo, hi, fmt_g)
 
@@ -309,12 +367,12 @@ def record():
     if event == "Stop" and option("SHOW_EACH_TURN").lower() in ("1", "true", "yes"):
         r = convert(rows, load_sources())
         msg = ("Carbon Meter, this session: %d responses, %s output tokens (measured). "
-               "Benchmark-based CO2e for %d of them: %s to %s, %s. "
-               "%d outside the benchmark's range; %s cache-read tokens not converted (no published figure)."
-               % (r["responses"], "{:,}".format(r["tokens"]["output_tokens"]), r["covered"],
-                  fmt_g(r["floor_g"]), fmt_g(r["ceiling_g"]),
-                  "%s to %s of a day's average U.S. footprint" % (fmt_pct(r["floor_pct_day"]), fmt_pct(r["ceiling_pct_day"])),
-                  r["outside"], "{:,}".format(r["tokens"]["cache_read_input_tokens"])))
+               "Benchmark range %s CO2e for %d of them (%s of output)."
+               % (r["responses"], "{:,}".format(r["tokens"]["output_tokens"]),
+                  fmt_range_g(r["floor_g"], r["ceiling_g"]), r["covered"], fmt_cover(r)))
+        if show_estimate():
+            msg += " Estimate for all: ~%s, %s of a day's average U.S. footprint." % (
+                fmt_g(r["est_g"]), fmt_pct(r["est_pct_day"]))
         print(json.dumps({"systemMessage": msg}))
     return 0
 
@@ -409,31 +467,34 @@ def parse_ts(s):
 
 
 def short_report(label, n_sessions, r):
-    t = r["tokens"]
     n = "{:,}".format
-    skipped = []
-    if r["outside"]:
-        skipped.append("%s large response%s" % (n(r["outside"]), "" if r["outside"] == 1 else "s"))
-    if t["cache_read_input_tokens"]:
-        skipped.append("cache reads")
     lines = [
         "Carbon Meter · %s (%d session%s)" % (label, n_sessions, "" if n_sessions == 1 else "s"),
-        "  %s responses · %s output tokens" % (n(r["responses"]), n(t["output_tokens"])),
-        "  CO2e    %s   (%s of an average U.S. person's day)" % (
-            fmt_range_g(r["floor_g"], r["ceiling_g"]), fmt_pct_range(r["floor_pct_day"], r["ceiling_pct_day"])),
-        "  Energy  %s" % fmt_range(r["floor_wh"], r["ceiling_wh"], fmt_wh),
-        "  Water   %.2f-%.2f L" % (r["floor_l"], r["ceiling_l"]),
+        "  %s responses · %s output tokens" % (n(r["responses"]), n(r["tokens"]["output_tokens"])),
+    ]
+    if show_estimate():
+        lines += [
+            "  Estimate   ~%s CO2e (%s of an average U.S. person's day) · %s · %.2f L water" % (
+                fmt_g(r["est_g"]), fmt_pct(r["est_pct_day"]), fmt_wh(r["est_wh"]), r["est_l"]),
+            "             extrapolated from the benchmark, cache reads at %g%% of fresh input" % (
+                100 * r["cache_read_factor"]),
+        ]
+    lines += [
+        "  Benchmark  %s CO2e (%s of a day) for %s of %s responses, %s of output" % (
+            fmt_range_g(r["floor_g"], r["ceiling_g"]), fmt_pct_range(r["floor_pct_day"], r["ceiling_pct_day"]),
+            n(r["covered"]), n(r["responses"]), fmt_cover(r)),
         "",
-        "Estimate from published benchmarks for older Claude models%s." % (
-            "; not counted: " + ", ".join(skipped) if skipped else ""),
-        "Add \"full\" for sources and the token breakdown.",
+        "The benchmark range is sourced but covers only responses that fit its largest prompt",
+        "(10,000 tokens of context, cache reads included, and 1,500 out)%s." % (
+            "; the estimate covers every response" if show_estimate() else ""),
+        "Add \"full\" for the method, sources and the token breakdown.",
     ]
     print("\n".join(lines))
     return 0
 
 
 def statusline(sid):
-    """One short line: this session (read live from its transcript) and today since local midnight."""
+    """One short line: this session and today since local midnight."""
     src = load_sources()
     sessions = load_sessions()
     rows = [r for x in sessions if x.get("session_id") == sid for r in x.get("requests", [])]
@@ -441,9 +502,14 @@ def statusline(sid):
     today = [r for x in sessions for r in x.get("requests", [])
              if len(r) > 6 and (parse_ts(r[6]) or midnight) >= midnight]
     a, b = convert(rows, src), convert(today, src)
-    print("CO2e this session %s (%s of a person's day) · today %s (%s)" % (
-        fmt_range_g(a["floor_g"], a["ceiling_g"]), fmt_pct_range(a["floor_pct_day"], a["ceiling_pct_day"]),
-        fmt_range_g(b["floor_g"], b["ceiling_g"]), fmt_pct_range(b["floor_pct_day"], b["ceiling_pct_day"])))
+    if show_estimate():
+        print("CO2e ~%s session (%s of a person's day) · ~%s today (%s) · est., %s benchmarked" % (
+            fmt_g(a["est_g"]), fmt_pct(a["est_pct_day"]), fmt_g(b["est_g"]), fmt_pct(b["est_pct_day"]), fmt_cover(b)))
+    else:
+        print("CO2e %s session (%s of a person's day) · %s today (%s) · %s benchmarked" % (
+            fmt_range_g(a["floor_g"], a["ceiling_g"]), fmt_pct_range(a["floor_pct_day"], a["ceiling_pct_day"]),
+            fmt_range_g(b["floor_g"], b["ceiling_g"]), fmt_pct_range(b["floor_pct_day"], b["ceiling_pct_day"]),
+            fmt_cover(b)))
     return 0
 
 
@@ -495,7 +561,7 @@ def report(scope, full=False):
         "  Cache-read tokens  %s (%.0f%% of all tokens)" % (n(t["cache_read_input_tokens"]), cr_share),
         "",
         "BENCHMARK-BASED, third-party figures for older Claude models (not a measurement)",
-        "  Responses covered  %s of %s" % (n(r["covered"]), n(r["responses"])),
+        "  Responses covered  %s of %s, %s of output tokens" % (n(r["covered"]), n(r["responses"]), fmt_cover(r)),
         "                     floor       ceiling",
         "  Energy          %10s  %10s" % (fmt_wh(r["floor_wh"]), fmt_wh(r["ceiling_wh"])),
         "  CO2e            %10s  %10s" % (fmt_g(r["floor_g"]), fmt_g(r["ceiling_g"])),
@@ -504,14 +570,31 @@ def report(scope, full=False):
         "                  of the %s," % base["label"],
         "                  %s g %s per day; covered responses only" % (n(round(r["baseline_g_day"])), base.get("unit", "CO2e")),
         "",
-        "NOT CONVERTED, no published figure",
-        "  %s response%s larger than the benchmark's largest prompt (10,000 in / 1,500 out)" % (n(r["outside"]), "" if r["outside"] == 1 else "s"),
-        "  %s cache-read tokens (also excluded from the covered responses above)" % n(t["cache_read_input_tokens"]),
+        "NOT IN THE BENCHMARK RANGE, no published figure",
+        "  %s response%s larger than the benchmark's largest prompt (10,000 tokens of context, cache" % (
+            n(r["outside"]), "" if r["outside"] == 1 else "s"),
+        "  reads included, or 1,500 out), with %s output and %s cache-read tokens" % (
+            n(r["outside_tokens"]["output_tokens"]), n(r["outside_tokens"]["cache_read_input_tokens"])),
         "",
-        "How to read this: each covered response is placed between two of the benchmark's",
-        "published prompt sizes, so the true benchmark-equivalent value lies between floor and ceiling.",
-        "The share of a day leaves out everything under NOT CONVERTED, so it is a floor on your real share.",
+        "How to read this: each covered response is placed between two of the benchmark's published",
+        "prompt sizes. The floor treats cache reads as free; the ceiling treats them as fresh input. The",
+        "range and its share of a day leave out every response above, so they understate the total.",
         "",
+    ]
+    if show_estimate():
+        fa, fb = r["fit"][src["benchmark"]["reference_for_family"]["default"]]
+        lines += [
+            "ESTIMATE, every response, extrapolated (not a published figure)",
+            "  Energy %s · CO2e %s · Water %.2f L" % (fmt_wh(r["est_wh"]), fmt_g(r["est_g"]), r["est_l"]),
+            "  Share of a day %s of the %s" % (fmt_pct(r["est_pct_day"]), base["label"]),
+            "  Per-token line fitted through the benchmark's three classes: %.3f Wh per 1,000 input tokens," % (fa * 1000),
+            "  %.2f Wh per 1,000 output tokens (Claude-3.7 Sonnet row; the Haiku row for Haiku models)." % (fb * 1000),
+            "  Cache reads count as %g%% of a fresh input token (setting cache_read_factor; no published value)." % (
+                100 * r["cache_read_factor"]),
+            "  Context beyond the benchmark's 10,000 tokens is extrapolated along that line.",
+            "",
+        ]
+    lines += [
         "Sources",
         "  Energy:   Jegham et al. 2025, arXiv:2505.09598v6, Table 4. Reference rows used: %s." % refs,
         "            Includes AWS PUE 1.14. No published benchmark covers Claude 4 or 5 models.",
@@ -556,8 +639,13 @@ def history(arg):
         keys = [d for d in keys if (today - d).days < days]
     src = load_sources()
     n = "{:,}".format
-    head = "%-10s %9s %12s %14s %19s %21s %9s" % ("Day", "Responses", "Output tok", "Cache-read tok",
-                                                   "CO2e floor-ceiling", "Share of day", "Not conv.")
+    est = show_estimate()
+    if est:
+        fmt_row = "%-10s %9s %12s %11s %18s %12s %10s"
+        head = fmt_row % ("Day", "Responses", "Output tok", "Benchmarked", "Benchmark CO2e", "Est. CO2e", "Est. share")
+    else:
+        fmt_row = "%-10s %9s %12s %11s %18s %20s"
+        head = fmt_row % ("Day", "Responses", "Output tok", "Benchmarked", "Benchmark CO2e", "Share of day")
     lines = ["Carbon Meter · history, %s" % ("all recorded days" if days is None else "last %d days" % days), "",
              head, "-" * len(head)]
     all_rows = []
@@ -565,25 +653,34 @@ def history(arg):
         rows = by_day[d]
         all_rows += rows
         r = convert(rows, src)
-        lines.append("%-10s %9s %12s %14s %19s %21s %9s" % (
-            d.isoformat(), n(r["responses"]), n(r["tokens"]["output_tokens"]),
-            n(r["tokens"]["cache_read_input_tokens"]),
-            "%s-%s" % (fmt_g(r["floor_g"]), fmt_g(r["ceiling_g"])),
-            "%s-%s" % (fmt_pct(r["floor_pct_day"]), fmt_pct(r["ceiling_pct_day"])),
-            n(r["outside"])))
+        cells = [d.isoformat(), n(r["responses"]), n(r["tokens"]["output_tokens"]), fmt_cover(r),
+                 fmt_range_g(r["floor_g"], r["ceiling_g"])]
+        if est:
+            cells += ["~" + fmt_g(r["est_g"]), fmt_pct(r["est_pct_day"])]
+        else:
+            cells += [fmt_pct_range(r["floor_pct_day"], r["ceiling_pct_day"])]
+        lines.append(fmt_row % tuple(cells))
     if not keys:
         lines.append("(no recorded usage in this period)")
     else:
         t = convert(all_rows, src)
         active = len(keys)
         lines += ["-" * len(head),
-                  "Total, %d active day%s: %s to %s CO2e; %s responses, %s not converted; %s cache-read tokens not converted." % (
-                      active, "" if active == 1 else "s", fmt_g(t["floor_g"]), fmt_g(t["ceiling_g"]),
-                      n(t["responses"]), n(t["outside"]), n(t["tokens"]["cache_read_input_tokens"])),
-                  "Average active day: %s to %s of one day of the %s." % (
-                      fmt_pct(t["floor_pct_day"] / active), fmt_pct(t["ceiling_pct_day"] / active), t["baseline"]["label"])]
-    lines += ["", "CO2e and share count only responses that fit the benchmark. Not conv. = responses larger than",
-              "the benchmark's largest prompt; cache reads are never converted. Sources: /carbon-meter:footprint full."]
+                  "Total, %d active day%s: %s responses; benchmark range %s CO2e for %s of output." % (
+                      active, "" if active == 1 else "s", n(t["responses"]),
+                      fmt_range_g(t["floor_g"], t["ceiling_g"]), fmt_cover(t))]
+        if est:
+            lines.append("Estimate for every response: ~%s CO2e; average active day %s of one day of the %s." % (
+                fmt_g(t["est_g"]), fmt_pct(t["est_pct_day"] / active), t["baseline"]["label"]))
+        else:
+            lines.append("Average active day: %s of one day of the %s." % (
+                fmt_pct_range(t["floor_pct_day"] / active, t["ceiling_pct_day"] / active), t["baseline"]["label"]))
+    lines += ["", "Benchmarked = share of output tokens in responses that fit the benchmark's largest prompt",
+              "(10,000 tokens of context, cache reads included, and 1,500 out); the benchmark range covers only those."]
+    if est:
+        lines.append("Est. = extrapolated for every response, cache reads at %g%% of fresh input (not a published figure)." % (
+            100 * cache_read_factor()))
+    lines.append("Method and sources: /carbon-meter:footprint full.")
     if undated:
         lines.append("%d response(s) had no timestamp and are left out." % undated)
     print("\n".join(lines))

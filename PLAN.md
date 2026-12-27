@@ -79,6 +79,11 @@ Day        Responses   Output tok Cache-read tok  CO2e floor-ceiling          Sh
    `Stop` and `SubagentStop` hooks ran in about 0.1 s each.
 5. Optional: compare a day's totals with OpenTelemetry `api_request` events.
 
+v0.4.0: the ceiling brackets by full context (cache reads included) and the floor by fresh input;
+responses over 10,000 tokens of context are outside the range, and every report shows coverage
+(share of output in range). An extrapolated estimate covers every response (per-token line through
+the benchmark, cache reads at `cache_read_factor`, default 0.1), labeled as not a published figure.
+
 Added after the draft (v0.3.1): reports read every session log on disk, not only hook-recorded
 sessions, with each message id counted once across logs; a short default report (`full` for
 detail); a status line showing this session's and today's CO2e and share of a day.

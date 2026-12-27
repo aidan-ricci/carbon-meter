@@ -1,8 +1,13 @@
-# Carbon Meter methodology (v0.3.1)
+# Carbon Meter methodology (v0.4.0)
 
-Carbon Meter measures token counts and converts them with published figures only. Every number
-it uses is in `scripts/sources.json` with its citation; anything without a published figure is
-reported as not converted rather than estimated. Scope is inference only: model training,
+Carbon Meter measures token counts and converts them in two ways, always shown separately:
+
+- **Benchmark range** (section 2): published figures only. Every number it uses is in
+  `scripts/sources.json` with its citation. It covers only responses that fit the benchmark's
+  prompt sizes, and every report shows what share of output tokens that is.
+- **Estimate** (section 3): every response, extrapolated from the same benchmark along a fitted
+  per-token line, with cache reads at an assumed fraction of fresh input. It is not a published
+  figure. Turn it off with the `show_estimate` setting. Scope is inference only: model training,
 hardware manufacture, networking and your own computer are not included.
 
 ## 1. What is measured
@@ -36,7 +41,7 @@ Counting rules:
 
 No prompt or response text is stored, and the script makes no network calls.
 
-## 2. Energy
+## 2. Benchmark range (energy)
 
 Source: Jegham et al. (2025), *How Hungry is AI? Benchmarking Energy, Water, and Carbon Footprint
 of LLM Inference*, arXiv:2505.09598v6, Table 4. These are third-party estimates per query, built
@@ -54,25 +59,45 @@ Published prompt classes and Wh per query:
 A model whose id contains `haiku` uses the Claude-3.5 Haiku row; every other model uses
 Claude-3.7 Sonnet, the newest Claude model the paper benchmarks.
 
-Each response is placed between two classes, using **processed input** = `input_tokens` +
-`cache_creation_input_tokens`, and `output_tokens`:
+Each response is placed between two classes:
 
-- **Ceiling**: the smallest class at least as large as the response in both input and output.
-- **Floor**: the largest class no larger than the response in both (0 Wh if the response is
-  smaller than every class).
+- **Ceiling**: the smallest class at least as large as the response's **full context**
+  (`input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`) and its
+  `output_tokens`. This treats cache reads as if they were processed like fresh input.
+- **Floor**: the largest class no larger than the response's **fresh input**
+  (`input_tokens` + `cache_creation_input_tokens`) and its output; 0 Wh if the response is smaller
+  than every class. This treats cache reads as free.
 
 The benchmark-equivalent energy of the response lies between the two. A session's floor and
-ceiling are the sums over its responses.
+ceiling are the sums over its covered responses.
 
-**Not converted:**
+**Outside the range:** a response whose full context is above 10,000 tokens, or whose output is
+above 1,500, has no published ceiling and is left out of the range. Claude Code sessions usually
+carry far more context than that (often over 100,000 tokens, mostly cache reads), so the range
+often covers few responses, or none. Reports show **coverage**: the share of output tokens that
+is in covered responses.
 
-- Responses larger than the long class (more than 10,000 processed input or 1,500 output tokens).
-- All `cache_read_input_tokens`, for which no published per-token figure exists.
+## 3. Estimate (extrapolated, not a published figure)
 
-Both are counted and reported under "not converted". They are left out of every energy, CO2e,
-water and share figure, so those figures are lower than the real footprint.
+For every response:
 
-## 3. CO2e
+    Wh = a × (input_tokens + cache_creation_input_tokens + f × cache_read_input_tokens) + b × output_tokens
+
+- `a` and `b` are the least-squares line through the origin and the three published classes of the
+  response's reference row. For Claude-3.7 Sonnet, a = 0.135 Wh and b = 2.88 Wh per 1,000 tokens.
+  The line is within 8% of each published Sonnet value; for the Haiku row it is within 3% at medium
+  and long and 31% above the short class.
+- `f` is the `cache_read_factor` setting, the energy of a cache-read token as a fraction of a fresh
+  input token: default 0.1, allowed 0 to 1. No published figure exists. A cache read skips most of
+  the work of processing that input again but is not free, and the true value is unknown.
+- Context beyond the benchmark's 10,000 tokens is extrapolated along the same line. Real energy
+  per token may rise with context length, which the line does not capture.
+
+CO2e, water and share of a day follow from the estimated Wh exactly as for the range (sections 4
+to 6). Because cache reads dominate long sessions, the estimate is sensitive to `f`: with long
+contexts, raising `f` from 0.1 to 1 can multiply it several times.
+
+## 4. CO2e
 
     g CO2e = kWh × grid intensity (g CO2e/kWh)
 
@@ -85,7 +110,7 @@ The default is the U.S. average, 770.9 lb/MWh = 349.7 g CO2e/kWh. The `grid_regi
 any eGRID subregion (for example `CAMX`, 430.0 lb/MWh = 195.0 g/kWh). The
 `grid_g_per_kwh_custom` setting, when above 0, uses your own value instead.
 
-## 4. Water
+## 5. Water
 
 Source: Jegham et al. 2025, Table 1 (AWS row) and Equation 4:
 
@@ -93,7 +118,7 @@ Source: Jegham et al. 2025, Table 1 (AWS row) and Equation 4:
 
 with PUE 1.14, on-site WUE 0.18 L/kWh and off-site WUE 5.11 L/kWh.
 
-## 5. Share of a person's day
+## 6. Share of a person's day
 
 The CO2e range is also shown as a share of one day of an average person's footprint:
 
@@ -109,22 +134,21 @@ The CO2e range is also shown as a share of one day of an average person's footpr
 high; reports say so when it is selected.
 
 Shares are shown with two significant figures and are never rounded down to 0% when non-zero.
-Because they leave out everything not converted, they are a floor on your real share.
+The range's share leaves out every response outside the range, so it understates your share.
 
-## 6. Worked example
+## 7. Worked example
 
-Three responses from a Claude Opus model, U.S. average grid, `US_GHG` baseline:
+Three responses from a Claude Opus model, U.S. average grid, `US_GHG` baseline, default
+`cache_read_factor` 0.1:
 
-| Response | Processed input / output | Floor | Ceiling |
-|---|---|---|---|
-| A | 50 / 100 | 0 Wh (below short) | 0.95 Wh (short) |
-| B | 1,000 / 1,000 (plus 9,999 cache reads) | 2.989 Wh (medium) | 2.989 Wh (medium) |
-| C | 20,000 / 100 | not converted | not converted |
+| Response | Fresh input / cache reads / output | Floor | Ceiling | Estimate |
+|---|---|---|---|---|
+| A | 50 / 0 / 100 | 0 Wh (below short) | 0.95 Wh (short) | 0.295 Wh |
+| B | 1,000 / 500 / 1,000 | 2.989 Wh (medium, by fresh 1,000) | 5.671 Wh (long, by full 1,500) | 3.020 Wh |
+| C | 20,000 / 0 / 100 | outside | outside | 2.992 Wh |
 
-- Energy: 2.989 to 3.939 Wh.
-- CO2e: 0.002989 kWh × 349.67 = 1.05 g, to 0.003939 kWh × 349.67 = 1.38 g.
-- Water: 0.016 to 0.021 L.
-- Share of a day: 1.05 ÷ 47,945 × 100 = 0.0022%, to 1.38 ÷ 47,945 × 100 = 0.0029%.
-- Not converted: 1 response, and 9,999 cache-read tokens.
+- Range (A and B, 1,100 of 1,200 output tokens, coverage 92%): 2.989 to 6.621 Wh;
+  1.05 to 2.32 g CO2e; 0.016 to 0.035 L; 0.0022% to 0.0048% of a day.
+- Estimate (all three): 6.306 Wh; 0.006306 kWh × 349.67 = 2.21 g CO2e; 0.033 L; 0.0046% of a day.
 
-`tests/test_meter.py` in the repository checks this example.
+`tests/test_meter.py` in the repository checks these numbers.

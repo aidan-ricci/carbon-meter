@@ -1,5 +1,5 @@
 ---
-description: Show measured token counts and benchmark-based energy, CO2e, water and share of an average person's day for your sessions
+description: Show measured token counts, an estimated and a benchmark-sourced CO2e, energy and water, and their share of an average person's day
 argument-hint: "[session|today|week|all] [full]"
 allowed-tools: Bash(python3:*)
 ---
