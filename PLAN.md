@@ -1,4 +1,4 @@
-# Carbon Meter v0.3 plan (December 27, 2026)
+# Carbon Meter v0.3 plan (December 27, 2026; status updated for v0.3.1)
 
 Carbon Meter v0.3 shows your Claude Code usage as a share of one day of an average U.S. person's
 greenhouse gas footprint, and adds a day-by-day history report. It keeps v0.2's rule: every number
@@ -69,15 +69,19 @@ Day        Responses   Output tok Cache-read tok  CO2e floor-ceiling          Sh
 
 ## 5. Build steps
 
-1. Done in this draft: `sources.json` baseline block; share-of-a-day line in the report and per-turn
-   message; cache-read share; thinking split; per-response timestamps; `history` subcommand and
+1. Done: `sources.json` baseline block; share-of-a-day line in the report and per-turn message;
+   cache-read share; thinking split; per-response timestamps; `history` subcommand and
    `/carbon-meter:history`; `SubagentStop` and `SessionEnd` hooks.
-2. To do: add a `baseline` setting (`US_GHG` | `US_CO2`) to `plugin.json` user config next to grid
-   region.
-3. To do: add the baseline and share-of-day arithmetic to `METHODOLOGY.md`.
-4. To do: run once in a live Claude Code session to confirm the transcript layout, the subagent
-   path, whether `output_tokens_details` appears, and SessionEnd timing (1.5 s shared budget).
+2. Done: `baseline` setting (`US_GHG` | `US_CO2`) in `plugin.json` user config, next to grid region.
+3. Done: `METHODOLOGY.md` in the plugin folder, with the baseline and share-of-day arithmetic.
+4. Done (Dec 27, live run with Claude Code 2.1.358): transcript layout as expected; subagent logs at
+   `<session id>/subagents/agent-*.jsonl`; `output_tokens_details.thinking_tokens` present;
+   `Stop` and `SubagentStop` hooks ran in about 0.1 s each.
 5. Optional: compare a day's totals with OpenTelemetry `api_request` events.
+
+Added after the draft (v0.3.1): reports read every session log on disk, not only hook-recorded
+sessions, with each message id counted once across logs; a short default report (`full` for
+detail); a status line showing this session's and today's CO2e and share of a day.
 
 ## 6. Tested (synthetic transcripts)
 

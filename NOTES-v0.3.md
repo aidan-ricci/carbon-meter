@@ -1,10 +1,7 @@
-# Carbon Meter v0.3 draft: what changed from v0.2
+# Carbon Meter v0.3: what changed from v0.2
 
-The plan is in PLAN.md beside this file.
-
-This folder holds only the files that change. Everything else (plugin.json, marketplace.json,
-commands/footprint.md, README.md, METHODOLOGY.md) stays as in v0.2 in the datacenter-tracking
-channel's `datacenter-tracker/carbon-meter-plugin/`.
+The plan is in PLAN.md beside this file. This repository now holds the whole plugin; these notes
+record what v0.3 changed from v0.2. Later changes (v0.3.1) are listed at the end of PLAN.md section 5.
 
 ## Changed files
 
@@ -26,13 +23,12 @@ channel's `datacenter-tracker/carbon-meter-plugin/`.
   last turn is caught even though the transcript is written asynchronously. SessionEnd timeout 2 s
   (Claude Code gives SessionEnd hooks a shared 1.5 s budget).
 
-## Still to do before merging
+## Done since this draft
 
-- Add a `baseline` setting (`US_GHG` | `US_CO2`) to plugin.json's user config, next to grid region.
-- Add a section to METHODOLOGY.md for the baseline and the share-of-day arithmetic:
+- `baseline` setting (`US_GHG` | `US_CO2`) in plugin.json's user config, next to grid region.
+- METHODOLOGY.md, with the baseline and share-of-day arithmetic:
   share % = CO2e g / (t per year x 1,000,000 / 365) x 100.
-- Run inside a live Claude Code session once and confirm the transcript layout, the subagent
-  transcript path, whether `output_tokens_details` appears in transcripts, and the SessionEnd timing.
+- Live check: transcript layout, subagent path and `output_tokens_details` confirmed (PLAN.md 5.4).
 
 ## Tested here (synthetic transcript, the v0.2 worked example plus a thinking count)
 

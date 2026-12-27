@@ -61,6 +61,9 @@ published figure, so they are listed as not converted and left out of the CO2e r
 footprint is therefore higher than the range shown. Scope is inference only: training, hardware,
 networking and your own computer are not included.
 
+The full method, with every figure, formula and a worked example, is in
+[`plugins/carbon-meter/METHODOLOGY.md`](plugins/carbon-meter/METHODOLOGY.md).
+
 ## Settings
 
 Run `claude plugin configure carbon-meter` to set:
@@ -71,6 +74,21 @@ Run `claude plugin configure carbon-meter` to set:
 | `grid_g_per_kwh_custom` | empty | Your own g CO2e/kWh; overrides the region when above 0 |
 | `baseline` | `US_GHG` | `US_GHG` (17.5 t CO2e/yr) or `US_CO2` (14.5 t CO2 only, reads high) |
 | `show_each_turn` | off | Print a one-line footprint message after each response |
+
+## Development
+
+Run the tests:
+
+```
+python3 -m unittest discover tests            # meter.py: counting, conversion, formatting
+claude plugin test plugins/carbon-meter       # the status line module
+claude plugin validate plugins/carbon-meter
+```
+
+**Releasing an update:** Claude Code keeps installed plugins by version, so a change reaches
+people who already installed it only when the version goes up. Bump `version` in both
+`plugins/carbon-meter/.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json`, commit,
+and push. Users then run `/plugin marketplace update carbon-meter` and restart Claude Code.
 
 ## License
 

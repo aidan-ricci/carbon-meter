@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Carbon Meter v0.3 (draft): token counts from Claude Code transcripts, converted to energy,
+"""Carbon Meter v0.3.1: token counts from Claude Code transcripts, converted to energy,
 CO2e and water only with published figures, and shown as a share of one day of an average
 person's footprint (see sources.json and METHODOLOGY.md).
 
@@ -88,7 +88,7 @@ def thinking_of(usage):
 
 def tally_transcript(paths):
     """One row per unique assistant message:
-    [model, input, cache_write, cache_read, output, thinking_part_of_output, first_timestamp].
+    [model, input, cache_write, cache_read, output, thinking_part_of_output, first_timestamp, message_id].
 
     Streaming can write the same message on several lines; for each message id the
     largest value seen for each counter is kept, so a message is counted once."""
@@ -125,7 +125,7 @@ def tally_transcript(paths):
                 if isinstance(ts, str):
                     first_ts = ts if first_ts is None or ts < first_ts else first_ts
                     last_ts = ts if last_ts is None or ts > last_ts else last_ts
-    rows = [[m["model"]] + [m[k] for k in KEYS] + [m["thinking"], m["ts"]] for m in per_msg.values()]
+    rows = [[m["model"]] + [m[k] for k in KEYS] + [m["thinking"], m["ts"], mid] for mid, m in per_msg.items()]
     return rows, first_ts, last_ts
 
 
@@ -291,7 +291,7 @@ def record():
         return 0
     rows, first_ts, last_ts = tally_transcript(session_paths(tp))
     os.makedirs(SESS_DIR, exist_ok=True)
-    rec = {"version": 3, "session_id": sid, "project": os.path.basename(hook.get("cwd") or ""),
+    rec = {"version": 4, "session_id": sid, "project": os.path.basename(hook.get("cwd") or ""),
            "requests": rows, "first": first_ts, "last": last_ts,
            "updated": datetime.now(timezone.utc).isoformat()}
     tmp = os.path.join(SESS_DIR, sid + ".json.tmp")
@@ -337,8 +337,31 @@ def transcript_files():
     return glob.glob(os.path.join(root, "projects", "*", "*.jsonl"))
 
 
+CACHE_VERSION = 2  # bump when the row layout changes
+
+
+def dedupe(sessions):
+    """Resuming or forking a session can copy earlier responses into a new log. Count each message id
+    once, in the session where it first appeared. Rows saved before v0.3.1 carry no id and are kept."""
+    seen = set()
+    for x in sorted(sessions, key=lambda x: x.get("first") or ""):
+        if "requests" not in x:
+            continue
+        keep = []
+        for r in x["requests"]:
+            mid = r[7] if len(r) > 7 else None
+            if mid is not None:
+                if mid in seen:
+                    continue
+                seen.add(mid)
+            keep.append(r)
+        x["requests"] = keep
+    return sessions
+
+
 def load_sessions():
-    """Every session log on disk, tallied (cached by size and mtime), plus saved sessions whose log is gone."""
+    """Every session log on disk, tallied (cached by size and mtime), plus saved sessions whose log is
+    gone, with each response counted once across all of them."""
     cache_path = os.path.join(DATA, "transcripts.json")
     try:
         with open(cache_path) as fh:
@@ -353,11 +376,11 @@ def load_sessions():
         except OSError:
             continue
         hit = cache.get(tp)
-        if hit and hit.get("sig") == sig:
+        if hit and hit.get("sig") == sig and hit.get("v") == CACHE_VERSION:
             entry = hit
         else:
             rows, first_ts, last_ts = tally_transcript(paths)
-            entry = {"sig": sig, "requests": rows, "first": first_ts, "last": last_ts}
+            entry = {"v": CACHE_VERSION, "sig": sig, "requests": rows, "first": first_ts, "last": last_ts}
         fresh[tp] = entry
         if not entry["requests"]:
             continue
@@ -375,7 +398,7 @@ def load_sessions():
         except OSError:
             pass
     out += [x for x in load_saved_sessions() if x.get("session_id") not in ids]
-    return out
+    return dedupe(out)
 
 
 def parse_ts(s):

@@ -1,6 +1,6 @@
 {
   "name": "carbon-meter",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Measures token use per session and estimates energy, CO2e, water and share of an average person's day",
   "author": { "name": "Aidan" },
   "license": "MIT",
