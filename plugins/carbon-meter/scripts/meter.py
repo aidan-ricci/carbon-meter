@@ -10,7 +10,8 @@ person's footprint (see sources.json and METHODOLOGY.md).
 Stored per session: one row per API response with the model id, four token counts and,
 when the transcript reports it, the thinking-token part of the output.
 No prompt or response text is stored, and the script makes no network calls.
-Data lives in $CLAUDE_PLUGIN_DATA (or ~/.carbon-meter).
+Data lives in $CLAUDE_PLUGIN_DATA. Slash commands do not get that variable, so without it the
+script uses the newest ~/.claude/plugins/data/carbon-meter-* folder (or ~/.carbon-meter).
 
 Changes from v0.2: per-person daily baseline (sources.json "baseline"), share-of-day line in the
 report and the per-turn message, thinking tokens counted when present, SessionEnd final pass.
@@ -22,12 +23,45 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DATA = os.environ.get("CLAUDE_PLUGIN_DATA") or os.path.expanduser("~/.carbon-meter")
+
+
+def find_data():
+    """Hooks get $CLAUDE_PLUGIN_DATA; slash commands do not, so look for the folder hooks wrote to."""
+    env = os.environ.get("CLAUDE_PLUGIN_DATA")
+    if env:
+        return env
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    found = glob.glob(os.path.join(root, "plugins", "data", "carbon-meter-*", "last_session"))
+    if found:
+        return os.path.dirname(max(found, key=os.path.getmtime))
+    return os.path.expanduser("~/.carbon-meter")
+
+
+DATA = find_data()
 SESS_DIR = os.path.join(DATA, "sessions")
 KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")
 G_PER_LB = 453.59237  # exact, by definition of the international avoirdupois pound
 G_PER_TONNE = 1_000_000  # metric tonne
 DAYS_PER_YEAR = 365
+
+
+OPTION_PREFIX = "CLAUDE_PLUGIN_OPTION_"
+
+
+def saved_options():
+    """Settings as the last hook saw them (slash commands do not get CLAUDE_PLUGIN_OPTION_*)."""
+    try:
+        with open(os.path.join(DATA, "options.json")) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def option(name, default=""):
+    key = OPTION_PREFIX + name
+    if key in os.environ:
+        return os.environ[key]
+    return str(saved_options().get(key, default))
 
 
 def load_sources():
@@ -127,14 +161,14 @@ def bracket(fresh_in, out, ref, src):
 
 def grid_rate(src):
     """Returns (g CO2e per kWh, label)."""
-    custom = os.environ.get("CLAUDE_PLUGIN_OPTION_GRID_G_PER_KWH_CUSTOM", "")
+    custom = option("GRID_G_PER_KWH_CUSTOM")
     try:
         v = float(custom)
         if v > 0:
             return v, "your own value of %g g CO2e/kWh" % v
     except ValueError:
         pass
-    region = (os.environ.get("CLAUDE_PLUGIN_OPTION_GRID_REGION") or "US").strip().upper()
+    region = (option("GRID_REGION") or "US").strip().upper()
     table = src["grid"]["lb_per_mwh_co2e"]
     if region not in table:
         region = "US"
@@ -147,7 +181,7 @@ def grid_rate(src):
 def baseline(src):
     """Returns (g per person per day, option dict)."""
     b = src["baseline"]
-    key = (os.environ.get("CLAUDE_PLUGIN_OPTION_BASELINE") or b["default"]).strip().upper()
+    key = (option("BASELINE") or b["default"]).strip().upper()
     if key not in b["options"]:
         key = b["default"]
     opt = b["options"][key]
@@ -237,8 +271,13 @@ def record():
     os.replace(tmp, os.path.join(SESS_DIR, sid + ".json"))
     with open(os.path.join(DATA, "last_session"), "w") as fh:
         fh.write(sid)
+    opts = {k: v for k, v in os.environ.items() if k.startswith(OPTION_PREFIX)}
+    tmp = os.path.join(DATA, "options.json.tmp")
+    with open(tmp, "w") as fh:
+        json.dump(opts, fh)
+    os.replace(tmp, os.path.join(DATA, "options.json"))
     event = hook.get("hook_event_name") or ""
-    if event == "Stop" and os.environ.get("CLAUDE_PLUGIN_OPTION_SHOW_EACH_TURN", "").lower() in ("1", "true", "yes"):
+    if event == "Stop" and option("SHOW_EACH_TURN").lower() in ("1", "true", "yes"):
         r = convert(rows, load_sources())
         msg = ("Carbon Meter, this session: %d responses, %s output tokens (measured). "
                "Benchmark-based CO2e for %d of them: %s to %s, %s. "
