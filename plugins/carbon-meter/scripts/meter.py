@@ -262,6 +262,13 @@ def fmt_range(lo, hi, fmt):
     return a + "-" + b
 
 
+def fmt_pct_range(lo, hi):
+    """'0.031-0.18%': the percent sign once."""
+    if hi == 0:
+        return "0%"
+    return fmt_pct(lo).rstrip("%") + "-" + fmt_pct(hi)
+
+
 def fmt_range_g(lo, hi):
     return fmt_range(lo, hi, fmt_g)
 
@@ -389,9 +396,8 @@ def short_report(label, n_sessions, r):
     lines = [
         "Carbon Meter · %s (%d session%s)" % (label, n_sessions, "" if n_sessions == 1 else "s"),
         "  %s responses · %s output tokens" % (n(r["responses"]), n(t["output_tokens"])),
-        "  CO2e    %s   (%s-%s of an average U.S. person's day)" % (
-            fmt_range_g(r["floor_g"], r["ceiling_g"]), fmt_pct(r["floor_pct_day"]).rstrip("%"),
-            fmt_pct(r["ceiling_pct_day"])),
+        "  CO2e    %s   (%s of an average U.S. person's day)" % (
+            fmt_range_g(r["floor_g"], r["ceiling_g"]), fmt_pct_range(r["floor_pct_day"], r["ceiling_pct_day"])),
         "  Energy  %s" % fmt_range(r["floor_wh"], r["ceiling_wh"], fmt_wh),
         "  Water   %.2f-%.2f L" % (r["floor_l"], r["ceiling_l"]),
         "",
@@ -412,8 +418,9 @@ def statusline(sid):
     today = [r for x in sessions for r in x.get("requests", [])
              if len(r) > 6 and (parse_ts(r[6]) or midnight) >= midnight]
     a, b = convert(rows, src), convert(today, src)
-    print("CO2e %s this session · %s today" % (fmt_range_g(a["floor_g"], a["ceiling_g"]),
-                                              fmt_range_g(b["floor_g"], b["ceiling_g"])))
+    print("CO2e this session %s (%s of a person's day) · today %s (%s)" % (
+        fmt_range_g(a["floor_g"], a["ceiling_g"]), fmt_pct_range(a["floor_pct_day"], a["ceiling_pct_day"]),
+        fmt_range_g(b["floor_g"], b["ceiling_g"]), fmt_pct_range(b["floor_pct_day"], b["ceiling_pct_day"])))
     return 0
 
 

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-const LINE = 'CO2e 0-4.2 g this session · 0.3-5.2 g today'
+const LINE = "CO2e this session 0-4.2 g (0-0.0087% of a person's day) · today 0.3-5.2 g (0.00069-0.011%)"
 
 test('shows the meter line in the status line when the session starts', async ($, on) => {
   let argv: readonly string[] = []

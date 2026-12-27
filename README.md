@@ -25,7 +25,7 @@ response text.
 
 ## What you get
 
-- **Status line**: `CO2e 0-4.2 g this session · 0.3-5.2 g today`, refreshed when a session starts
+- **Status line**: `CO2e this session 0-4.2 g (0-0.0087% of a person's day) · today 0.3-5.2 g (0.00069-0.011%)`, refreshed when a session starts
   and after each response.
 - **`/carbon-meter:footprint [session|today|week|all] [full]`**: a short summary of responses,
   output tokens, CO2e, energy and water. Add `full` for the token breakdown, what was not
