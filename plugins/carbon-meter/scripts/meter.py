@@ -4,7 +4,9 @@ CO2e and water only with published figures, and shown as a share of one day of a
 person's footprint (see sources.json and METHODOLOGY.md).
 
   meter.py record          Stop / SubagentStop / SessionEnd hook. Reads hook JSON on stdin.
-  meter.py report [scope]  scope: session | today | week | all (default: today)
+  meter.py report [scope] [full]  scope: session | today | week | all (default: today);
+                           a short summary unless "full" is given
+  meter.py statusline <session_id>  one line for the status bar: this session and today
   meter.py history [days]  one line per day for the last N days (default 30; "all" for every day)
 
 Stored per session: one row per API response with the model id, four token counts and,
@@ -244,6 +246,22 @@ def fmt_pct(p):
     return "%s%%" % ("%.2g" % p if p >= 1e-4 else "%.1e" % p)
 
 
+def fmt_range(lo, hi, fmt):
+    """'0-4.2 g' style: the unit once when both ends share it."""
+    a, b = fmt(lo), fmt(hi)
+    if hi == 0:
+        return "0 " + b.split()[1]
+    if lo == 0:
+        return "0-" + b
+    if a.split()[1] == b.split()[1]:
+        return a.split()[0] + "-" + b
+    return a + "-" + b
+
+
+def fmt_range_g(lo, hi):
+    return fmt_range(lo, hi, fmt_g)
+
+
 def share_line(r):
     return "%s to %s of one day of the %s" % (fmt_pct(r["floor_pct_day"]), fmt_pct(r["ceiling_pct_day"]),
                                              r["baseline"]["label"])
@@ -310,7 +328,53 @@ def parse_ts(s):
         return None
 
 
-def report(scope):
+def short_report(label, n_sessions, r):
+    t = r["tokens"]
+    n = "{:,}".format
+    skipped = []
+    if r["outside"]:
+        skipped.append("%s large response%s" % (n(r["outside"]), "" if r["outside"] == 1 else "s"))
+    if t["cache_read_input_tokens"]:
+        skipped.append("cache reads")
+    lines = [
+        "Carbon Meter · %s (%d session%s)" % (label, n_sessions, "" if n_sessions == 1 else "s"),
+        "  %s responses · %s output tokens" % (n(r["responses"]), n(t["output_tokens"])),
+        "  CO2e    %s   (%s-%s of an average U.S. person's day)" % (
+            fmt_range_g(r["floor_g"], r["ceiling_g"]), fmt_pct(r["floor_pct_day"]).rstrip("%"),
+            fmt_pct(r["ceiling_pct_day"])),
+        "  Energy  %s" % fmt_range(r["floor_wh"], r["ceiling_wh"], fmt_wh),
+        "  Water   %.2f-%.2f L" % (r["floor_l"], r["ceiling_l"]),
+        "",
+        "Estimate from published benchmarks for older Claude models%s." % (
+            "; not counted: " + ", ".join(skipped) if skipped else ""),
+        "Add \"full\" for sources and the token breakdown.",
+    ]
+    print("\n".join(lines))
+    return 0
+
+
+def find_transcript(sid):
+    root = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    found = glob.glob(os.path.join(root, "projects", "*", sid + ".jsonl"))
+    return max(found, key=os.path.getmtime) if found else None
+
+
+def statusline(sid):
+    """One short line: this session (read live from its transcript) and today since local midnight."""
+    src = load_sources()
+    tp = find_transcript(sid) if sid else None
+    rows = tally_transcript(session_paths(tp))[0] if tp else []
+    midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    today = [r for s in load_sessions() if "requests" in s and s.get("session_id") != sid
+             for r in s["requests"]] + rows
+    today = [r for r in today if len(r) > 6 and (parse_ts(r[6]) or midnight) >= midnight]
+    a, b = convert(rows, src), convert(today, src)
+    print("CO2e %s this session · %s today" % (fmt_range_g(a["floor_g"], a["ceiling_g"]),
+                                              fmt_range_g(b["floor_g"], b["ceiling_g"])))
+    return 0
+
+
+def report(scope, full=False):
     sessions = load_sessions()
     if not sessions:
         print("Carbon Meter has no sessions yet. It records one at the end of each response.")
@@ -335,6 +399,8 @@ def report(scope):
     rows = [r for s in chosen if "requests" in s for r in s["requests"]]
     src = load_sources()
     r = convert(rows, src)
+    if not full:
+        return short_report(label, len(chosen), r)
     t = r["tokens"]
     n = "{:,}".format
     refs = ", ".join("%s (%d)" % (k, v) for k, v in sorted(r["refs"].items())) or "none"
@@ -458,8 +524,16 @@ def main():
             return 0  # never interrupt the session
     if cmd == "history":
         return history((sys.argv[2] if len(sys.argv) > 2 else "30").lower())
-    scope = (sys.argv[2] if len(sys.argv) > 2 else "today").lower()
-    return report(scope)
+    if cmd == "statusline":
+        try:
+            return statusline(sys.argv[2] if len(sys.argv) > 2 else "")
+        except Exception:
+            print("CO2e -")
+            return 0
+    args = [a.lower() for a in sys.argv[2:]]
+    full = "full" in args
+    scope = next((a for a in args if a != "full"), "today")
+    return report(scope, full)
 
 
 if __name__ == "__main__":

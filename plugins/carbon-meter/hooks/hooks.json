@@ -1,4 +1,7 @@
 {
+  "modules": [
+    "./status.ts"
+  ],
   "hooks": {
     "Stop": [
       {
